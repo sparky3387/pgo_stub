@@ -203,6 +203,130 @@ static int pg_parse_chunk_id_list_line(char* line) {
 }
 
 /*
+ * Optional voice-language configuration (third line of playgo_stub.dat).
+ *
+ * A title that ships spoken-voice content for only some languages relies on
+ * scePlayGoGetLanguageMask to report which languages are actually installed, so
+ * its own "fall back to the default voice language" logic can run. If the stub
+ * claims every language is installed (the default all-ones mask), a console set
+ * to an unshipped language never falls back and the title tries to open a voice
+ * archive that does not exist -> silent dialogue.
+ *
+ * The third config line lists installed VOICE languages by BCP-47-style locale
+ * name (e.g. "en-us,fr,de,it"). Names map to PlayStation system language
+ * numbers and the mask is OR of 1<<(63-code). Use the languages the title ships
+ * VOICE for (its store "Voice" list or its shipped voice archives) -- NOT its
+ * subtitle/screen languages, which are unrelated to the voice mask.
+ */
+struct pg_lang_name {
+    const char* name;
+    int32_t     code;
+};
+
+static const struct pg_lang_name g_lang_names[] = {
+    { "ja", 0 },       { "jp", 0 },
+    { "en-us", 1 },
+    { "fr", 2 },       { "fr-fr", 2 },
+    { "es", 3 },       { "es-es", 3 },
+    { "de", 4 },
+    { "it", 5 },
+    { "nl", 6 },
+    { "pt-pt", 7 },    { "pt", 7 },
+    { "ru", 8 },
+    { "ko", 9 },       { "kr", 9 },
+    { "zh-hant", 10 }, { "zh-tw", 10 },
+    { "zh-hans", 11 }, { "zh-cn", 11 },
+    { "fi", 12 },
+    { "sv", 13 },      { "se", 13 },
+    { "da", 14 },      { "dk", 14 },
+    { "no", 15 },
+    { "pl", 16 },
+    { "pt-br", 17 },
+    { "en-gb", 18 },
+    { "tr", 19 },
+    { "es-419", 20 },  { "es-la", 20 },
+    { "ar", 21 },
+    { "fr-ca", 22 },
+    { "cs", 23 },      { "cz", 23 },
+    { "hu", 24 },
+    { "el", 25 },
+    { "ro", 26 },
+    { "th", 27 },
+    { "vi", 28 },
+    { "id", 29 },
+};
+
+static int32_t pg_lang_name_to_code(const char* name) {
+    size_t i;
+    for (i = 0; i < sizeof(g_lang_names) / sizeof(g_lang_names[0]); ++i) {
+        if (strcmp(name, g_lang_names[i].name) == 0) {
+            return g_lang_names[i].code;
+        }
+    }
+    return -1;
+}
+
+/*
+ * Parse the optional voice-language line into g_playgo.language_mask.
+ *
+ * Tokens are comma/space separated and case-insensitive. Unknown names are
+ * logged and skipped. Returns 1 if at least one known language was applied (mask
+ * replaced), 0 otherwise (leaving the caller's existing default mask in place).
+ */
+static int pg_parse_language_line(char* line) {
+    char* cursor = line;
+    ScePlayGoLanguageMask mask = 0;
+    uint32_t matched = 0;
+
+    while (*cursor != '\0') {
+        char* token;
+        char* p;
+        char saved;
+        int32_t code;
+
+        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
+               *cursor == '\n' || *cursor == ',') {
+            ++cursor;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+
+        token = cursor;
+        while (*cursor != '\0' && *cursor != ',' && *cursor != ' ' &&
+               *cursor != '\t' && *cursor != '\r' && *cursor != '\n') {
+            ++cursor;
+        }
+        saved = *cursor;
+        *cursor = '\0';
+
+        for (p = token; *p != '\0'; ++p) {
+            if (*p >= 'A' && *p <= 'Z') {
+                *p = (char)(*p + ('a' - 'A'));
+            }
+        }
+
+        code = pg_lang_name_to_code(token);
+        if (code >= 0) {
+            mask |= scePlayGoConvertLanguage(code);
+            ++matched;
+        } else {
+            pg_logf("config: unknown voice language '%s' (ignored)", token);
+        }
+
+        if (saved != '\0') {
+            ++cursor;
+        }
+    }
+
+    if (matched > 0) {
+        g_playgo.language_mask = mask;
+        return 1;
+    }
+    return 0;
+}
+
+/*
  * Reset the whole global stub state to defaults.
  *
  * Defaults are intentionally optimistic: the library behaves as if PlayGo is
@@ -222,9 +346,11 @@ static void pg_set_defaults(void) {
 /*
  * Load /app0/playgo_stub.dat.
  *
- * File format:
+ * File format (positional):
  *   line 1: chunk count, or comma-separated valid chunk id list
  *   line 2: scenario count (optional)
+ *   line 3: installed voice languages, comma-separated locale names (optional),
+ *           e.g. "en-us,fr,de,it". Absent -> all languages reported installed.
  *
  * If the file is missing or malformed, the stub falls back to 1000 chunks.
  * Chunk ids are valid in the half-open range [0, chunk_count), so a 1000-chunk
@@ -250,7 +376,7 @@ static void pg_load_config(void) {
         return;
     }
 
-    if (fgets(line, sizeof(line), fp) != NULL) {
+    if (fgets(line, kConfigLineSize, fp) != NULL) {
         if (strchr(line, ',') != NULL) {
             parsedChunkConfig = pg_parse_chunk_id_list_line(line);
         } else if (pg_parse_chunk_count_line(line, &chunkCount)) {
@@ -263,18 +389,28 @@ static void pg_load_config(void) {
     }
 
     errno = 0;
-    if (fgets(line, sizeof(line), fp) != NULL) {
+    if (fgets(line, kConfigLineSize, fp) != NULL) {
         value = strtoul(line, NULL, 10);
         if (errno == 0) {
             g_playgo.scenario_count = (uint32_t)value;
         }
     }
 
+    /*
+     * line 3 (optional): installed voice languages by locale name. When present
+     * it replaces the default all-languages-installed mask so the title's own
+     * voice-language fallback can run; when absent the default mask is kept.
+     */
+    if (fgets(line, kConfigLineSize, fp) != NULL) {
+        pg_parse_language_line(line);
+    }
+
     fclose(fp);
     g_playgo.config_loaded_from_file = 1;
-    pg_logf("config: loaded chunk_count=%u scenario_count=%u",
+    pg_logf("config: loaded chunk_count=%u scenario_count=%u language_mask=0x%016llx",
         g_playgo.chunk_count,
-        g_playgo.scenario_count);
+        g_playgo.scenario_count,
+        (unsigned long long)g_playgo.language_mask);
 }
 
 /*

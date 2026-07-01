@@ -25,14 +25,17 @@ At runtime, the module looks for:
 
 The file is optional. If it is missing or invalid, the module falls back to a default package layout with 1000 chunks.
 
-Supported format:
+Supported format (positional lines):
 
 ```text
 1000
 5
+en-us,fr,de,it
 ```
 
-The first line is either a chunk count or a comma-separated list of valid chunk IDs. The second line is an optional scenario count.
+- **Line 1** — chunk count, or a comma-separated list of valid chunk IDs.
+- **Line 2** — scenario count (optional).
+- **Line 3** — installed voice languages (optional), comma-separated locale names.
 
 Examples:
 
@@ -44,6 +47,50 @@ Examples:
 0,1,2,10,20,30
 3
 ```
+
+## Voice languages (line 3)
+
+By default the stub reports **every** language as installed. That is fine for
+most titles, but some games ship spoken voice for only a subset of languages and
+rely on `scePlayGoGetLanguageMask` to tell them which are present, so their own
+"fall back to the default voice language" logic can run. If the stub claims a
+language is installed when the game ships no voice archive for it, the game skips
+the fallback, tries to open a voice file that does not exist, and dialogue goes
+**silent**.
+
+List the languages the title actually ships **voice** for on line 3 and the stub
+reports exactly those:
+
+```text
+1000
+0
+en-us,fr,de,it
+```
+
+Notes:
+
+- Use the title's **Voice** languages — its store "Voice" list, or better, the
+  languages it ships voice archives for. Do **not** use "Screen"/subtitle
+  languages; those are unrelated to this mask.
+- Map "English" to the English the game actually ships (usually `en-us`). Leave
+  the other English variant out so, e.g., an `en-gb` console correctly falls back
+  to `en-us` instead of trying to load a non-existent `en-gb` voice archive.
+- Line 3 is positional, so a line 2 must be present — use `0` if you only need
+  languages. Unknown names are ignored (and logged in logging builds).
+
+Accepted names (PlayStation system languages):
+
+| name | | name | | name |
+|---|---|---|---|---|
+| `ja` (`jp`) | | `sv` (`se`) | | `en-gb` |
+| `en-us` | | `da` (`dk`) | | `tr` |
+| `fr` (`fr-fr`) | | `no` | | `es-419` (`es-la`) |
+| `es` (`es-es`) | | `pl` | | `ar` |
+| `de` | | `pt-br` | | `fr-ca` |
+| `it` | | `pt-pt` (`pt`) | | `cs` (`cz`) |
+| `nl` | | `ru` | | `hu` |
+| `ko` (`kr`) | | `fi` | | `el` |
+| `zh-hant` (`zh-tw`) | | `zh-hans` (`zh-cn`) | | `ro`, `th`, `vi`, `id` |
 
 ## Logging
 
