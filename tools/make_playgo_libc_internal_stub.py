@@ -54,6 +54,7 @@ STUB_LIBC_INTERNAL = {
         ("fclose", STT_FUNC),
         ("fgets", STT_FUNC),
         ("fopen", STT_FUNC),
+        ("fread", STT_FUNC),
         ("fprintf", STT_FUNC),
         ("fputc", STT_FUNC),
         ("memcmp", STT_FUNC),

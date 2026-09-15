@@ -1,0 +1,41 @@
+# pemd
+#
+# The module's exported interface, in the form the Prospero linker reads. The
+# payload-SDK route has no reader for it, so tools/playgo_prx_meta.py parses it
+# and derives the NIDs, library ids and SCE dynamic entries from this one file.
+#
+# Every name below hashes to an export of the module the Windows route builds,
+# and the set is exactly the 24 it publishes -- verified against a built
+# libScePlayGo.prx, not assumed.
+
+Module: libScePlayGo
+
+Library: libScePlayGo {
+  version: 1
+  stubfile: libScePlayGo_stub
+
+  function: scePlayGoInitialize
+  function: scePlayGoTerminate
+  function: scePlayGoOpen
+  function: scePlayGoClose
+  function: scePlayGoGetLocus
+  function: scePlayGoSetToDoList
+  function: scePlayGoGetToDoList
+  function: scePlayGoPrefetch
+  function: scePlayGoGetEta
+  function: scePlayGoSetInstallSpeed
+  function: scePlayGoGetInstallSpeed
+  function: scePlayGoSetLanguageMask
+  function: scePlayGoGetLanguageMask
+  function: scePlayGoGetProgress
+  function: scePlayGoGetChunkId
+  function: scePlayGoGetOptionalChunk
+  function: scePlayGoPrefetchOptionalChunk
+  function: scePlayGoGetInstallChunkId
+  function: scePlayGoGetSupportedOptionalChunk
+  function: scePlayGoRequestOptionalChunk
+  function: scePlayGoRequestNextChunk
+  function: scePlayGoSnapshot
+  function: scePlayGoGetRequiredDisc
+  function: scePlayGoSetInstallSpeed2
+}
