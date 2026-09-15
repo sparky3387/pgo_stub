@@ -614,16 +614,26 @@ static int pg_parse_language_list(char* line, ScePlayGoLanguageMask* outMask, ch
     return 1;
 }
 
+/*
+ * Parse the optional shipped-language line (third config line).
+ *
+ * Returns 1 when it names a language set (in *outMask), 2 for "auto" (the line
+ * is valid but names no set, so the caller derives one), and 0 when it cannot
+ * be understood at all.
+ */
 static int pg_parse_language_config_line(char* line, ScePlayGoLanguageMask* outMask, char* outBadToken, size_t badTokenSize) {
     char* value = pg_trim_config_token(line);
 
     outBadToken[0] = '\0';
     /*
-     * "all" is the way to say "every language ships" on purpose. Blank lines are
-     * skipped rather than counted (see pg_next_config_value), so without a
-     * spelling for the default there would be no way to leave line 3 at its
-     * default while still setting line 4.
+     * "auto" defers to the package's own metadata, and "all" claims every
+     * language ships. Blank lines are skipped rather than counted (see
+     * pg_next_config_value), so without a spelling for each there would be no
+     * way to leave line 3 alone while still setting line 4.
      */
+    if (strcasecmp(value, "auto") == 0) {
+        return 2;
+    }
     if (strcasecmp(value, "all") == 0) {
         *outMask = SCE_PLAYGO_LANGUAGE_MASK_ALL;
         return 1;
@@ -900,16 +910,17 @@ static void pg_load_config(void) {
     valueLine = pg_next_config_value(fp, line, kConfigLineSize);
     if (valueLine != NULL) {
         pg_config_excerpt(excerpt, sizeof(excerpt), valueLine);
-        if (pg_parse_language_config_line(valueLine, &languageMask, badToken, sizeof(badToken))) {
+        int parsed = pg_parse_language_config_line(valueLine, &languageMask, badToken, sizeof(badToken));
+        if (parsed == 1) {
             parsedLanguageConfig = 1;
-        } else {
+        } else if (parsed != 2) {
             fclose(fp);
             if (badToken[0] != '\0') {
                 snprintf(detail, sizeof(detail),
                     "playgo_stub.dat line 3: \"%s\" is not a language name", badToken);
             } else {
                 snprintf(detail, sizeof(detail),
-                    "playgo_stub.dat line 3: \"%s\" is not a language list, a 0x... mask, or \"all\"", excerpt);
+                    "playgo_stub.dat line 3: \"%s\" is not a language list, a 0x... mask, \"auto\", or \"all\"", excerpt);
             }
             pg_config_fatal(detail);
             return;
