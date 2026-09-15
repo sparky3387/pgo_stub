@@ -72,6 +72,42 @@ static const char* const kLanguageNames[] = {
     "indonesian",
 };
 
+/* The same languages as the codes above, spelled the way a package's own
+ * metadata spells them. Index IS the system language code, so the two tables
+ * must be reordered together. */
+static const char* const kLanguageTags[] = {
+    "ja-JP",
+    "en-US",
+    "fr-FR",
+    "es-ES",
+    "de-DE",
+    "it-IT",
+    "nl-NL",
+    "pt-PT",
+    "ru-RU",
+    "ko-KR",
+    "zh-Hant",
+    "zh-Hans",
+    "fi-FI",
+    "sv-SE",
+    "da-DK",
+    "no-NO",
+    "pl-PL",
+    "pt-BR",
+    "en-GB",
+    "tr-TR",
+    "es-419",
+    "ar-AE",
+    "fr-CA",
+    "cs-CZ",
+    "hu-HU",
+    "el-GR",
+    "ro-RO",
+    "th-TH",
+    "vi-VN",
+    "id-ID",
+};
+
 /* Console system-language query; see README, "Language Selection and Fallback". */
 extern "C" int32_t sceSystemServiceParamGetInt(int32_t paramId, int32_t* value);
 
@@ -83,6 +119,8 @@ static constexpr uint32_t kConfigStopSeconds = 12;
 
 /* How much of an offending config line is quoted back in the toast. */
 static constexpr size_t kConfigExcerptSize = 64;
+/* Ceiling for the playgo metadata read, not an expectation of its size. */
+static constexpr size_t kScenarioJsonMaxBytes = 65536;
 
 /*
  * Stopping the title goes through ShellCore, not through exit().
@@ -576,16 +614,26 @@ static int pg_parse_language_list(char* line, ScePlayGoLanguageMask* outMask, ch
     return 1;
 }
 
+/*
+ * Parse the optional shipped-language line (third config line).
+ *
+ * Returns 1 when it names a language set (in *outMask), 2 for "auto" (the line
+ * is valid but names no set, so the caller derives one), and 0 when it cannot
+ * be understood at all.
+ */
 static int pg_parse_language_config_line(char* line, ScePlayGoLanguageMask* outMask, char* outBadToken, size_t badTokenSize) {
     char* value = pg_trim_config_token(line);
 
     outBadToken[0] = '\0';
     /*
-     * "all" is the way to say "every language ships" on purpose. Blank lines are
-     * skipped rather than counted (see pg_next_config_value), so without a
-     * spelling for the default there would be no way to leave line 3 at its
-     * default while still setting line 4.
+     * "auto" defers to the package's own metadata, and "all" claims every
+     * language ships. Blank lines are skipped rather than counted (see
+     * pg_next_config_value), so without a spelling for each there would be no
+     * way to leave line 3 alone while still setting line 4.
      */
+    if (strcasecmp(value, "auto") == 0) {
+        return 2;
+    }
     if (strcasecmp(value, "all") == 0) {
         *outMask = SCE_PLAYGO_LANGUAGE_MASK_ALL;
         return 1;
@@ -704,6 +752,79 @@ static char* pg_next_config_value(FILE* fp, char* line, uint32_t size) {
  * package exposes ids 0..999 and reports BAD_CHUNK_ID for 1000. If line 1
  * contains commas, it is treated as the exact valid chunk id list instead.
  */
+/* -> the language bit for one metadata tag, or 0 when it names a language this
+ * stub has no code for. Unknown tags are skipped rather than guessed at: a bit
+ * set for the wrong language is worse than one left clear. */
+static ScePlayGoLanguageMask pg_language_bit_for_tag(const char* tag, size_t len) {
+    size_t i;
+    for (i = 0; i < sizeof(kLanguageTags) / sizeof(kLanguageTags[0]); ++i) {
+        if (strlen(kLanguageTags[i]) == len && strncmp(kLanguageTags[i], tag, len) == 0)
+            return scePlayGoConvertLanguage((int32_t)i);
+    }
+    return 0ULL;
+}
+
+/*
+ * Derive the installed-language mask from the package's own playgo metadata.
+ *
+ * WHY THIS EXISTS. With no config the stub reports every language installed,
+ * which is a lie for any package that ships a subset: a title then selects a
+ * language whose data is not there and either falls silent or fails the load.
+ * chunkSupportedLanguages is the package's own statement of what it carries.
+ *
+ * Deliberately NOT localizedParameters in the param file -- that lists the
+ * store languages the title is published in, which can name languages whose
+ * data the package does not include. This file describes the data.
+ *
+ * -> 1 and *outMask set when the file named a language we recognise; 0 when the
+ * file is absent, unreadable or named none, leaving the caller's default alone.
+ */
+static int pg_scenario_language_mask(ScePlayGoLanguageMask* outMask) {
+    static const char kKey[] = "\"chunkSupportedLanguages\"";
+    /* Static, not a stack frame: this runs on the init path and the ceiling is
+     * the same order as the config line buffer above. A file larger than this
+     * reads short, finds no key and leaves the caller's default in place. */
+    static char buf[kScenarioJsonMaxBytes];
+    FILE* fp;
+    size_t got;
+    char* cursor;
+    ScePlayGoLanguageMask mask = 0ULL;
+
+    fp = fopen("/app0/sce_sys/playgo-scenario.json", "rb");
+    if (fp == NULL)
+        return 0;
+    got = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[got] = '\0';
+
+    cursor = strstr(buf, kKey);
+    if (cursor == NULL)
+        return 0;
+    cursor = strchr(cursor + sizeof(kKey) - 1, '[');
+    if (cursor == NULL)
+        return 0;
+
+    /* Walk the array by quoted element and stop at its close, so a later key
+     * carrying language-shaped strings cannot leak into the mask. */
+    for (++cursor; *cursor && *cursor != ']'; ++cursor) {
+        char* start;
+        char* end;
+        if (*cursor != '"')
+            continue;
+        start = cursor + 1;
+        end = strchr(start, '"');
+        if (end == NULL)
+            break;
+        mask |= pg_language_bit_for_tag(start, (size_t)(end - start));
+        cursor = end;
+    }
+
+    if (mask == 0ULL)
+        return 0;
+    *outMask = mask;
+    return 1;
+}
+
 static void pg_load_config(void) {
     FILE* fp;
     char* line = g_config_line;
@@ -728,11 +849,21 @@ static void pg_load_config(void) {
 
     fp = fopen("/app0/playgo_stub.dat", "rb");
     if (fp == NULL) {
-        pg_logf("config: using defaults chunk_count=%u scenario_count=%u available_language_mask=0x%016llx current_language_mask=0x%016llx",
+        /* No config of our own, so let the package speak for itself rather than
+         * claiming every language is installed. */
+        ScePlayGoLanguageMask packageMask;
+        const char* source = "all";
+        if (pg_scenario_language_mask(&packageMask)) {
+            g_playgo.available_language_mask = packageMask;
+            g_playgo.language_mask = packageMask;
+            source = "playgo-scenario.json";
+        }
+        pg_logf("config: using defaults chunk_count=%u scenario_count=%u available_language_mask=0x%016llx current_language_mask=0x%016llx language_source=%s",
             g_playgo.chunk_count,
             g_playgo.scenario_count,
             (unsigned long long)g_playgo.available_language_mask,
-            (unsigned long long)g_playgo.language_mask);
+            (unsigned long long)g_playgo.language_mask,
+            source);
         return;
     }
 
@@ -779,16 +910,17 @@ static void pg_load_config(void) {
     valueLine = pg_next_config_value(fp, line, kConfigLineSize);
     if (valueLine != NULL) {
         pg_config_excerpt(excerpt, sizeof(excerpt), valueLine);
-        if (pg_parse_language_config_line(valueLine, &languageMask, badToken, sizeof(badToken))) {
+        int parsed = pg_parse_language_config_line(valueLine, &languageMask, badToken, sizeof(badToken));
+        if (parsed == 1) {
             parsedLanguageConfig = 1;
-        } else {
+        } else if (parsed != 2) {
             fclose(fp);
             if (badToken[0] != '\0') {
                 snprintf(detail, sizeof(detail),
                     "playgo_stub.dat line 3: \"%s\" is not a language name", badToken);
             } else {
                 snprintf(detail, sizeof(detail),
-                    "playgo_stub.dat line 3: \"%s\" is not a language list, a 0x... mask, or \"all\"", excerpt);
+                    "playgo_stub.dat line 3: \"%s\" is not a language list, a 0x... mask, \"auto\", or \"all\"", excerpt);
             }
             pg_config_fatal(detail);
             return;
@@ -809,9 +941,19 @@ static void pg_load_config(void) {
 
     fclose(fp);
 
+    /* The config file wins where it speaks: it is the author's deliberate
+     * override. The package's own metadata fills the gap where it is silent. */
     if (parsedLanguageConfig) {
         g_playgo.language_mask = languageMask;
         g_playgo.available_language_mask = languageMask;
+    } else {
+        ScePlayGoLanguageMask packageMask;
+        if (pg_scenario_language_mask(&packageMask)) {
+            g_playgo.language_mask = packageMask;
+            g_playgo.available_language_mask = packageMask;
+            pg_logf("config: language_source=playgo-scenario.json mask=0x%016llx",
+                (unsigned long long)packageMask);
+        }
     }
 
     /*
