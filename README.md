@@ -103,6 +103,10 @@ Every value in this file changes what the stub reports to the game, so a silent 
 
 Some titles ship voice data for only a subset of system languages. On a console whose language has no shipped voice data, such a title can end up trying to load a voice archive that does not exist, which leaves dialogue silent.
 
+**Where the language set comes from, in order.** The third config line wins when it is present, because it is a deliberate override. When it is absent the stub reads `/app0/sce_sys/playgo-scenario.json` and takes `chunkSupportedLanguages` as the installed set — that array is the package's own statement of which languages its data covers. Only when neither is available does it fall back to reporting every language installed, which is a claim no package can be assumed to meet. The chosen source is named in the log as `language_source=`.
+
+Note this deliberately does **not** read `localizedParameters` from `param.json`. That lists the store languages the title is published in, and a title routinely lists languages whose data the package does not contain — one observed package declares thirty while shipping voice for four. A language missing from it is genuinely absent, but a language present in it proves nothing.
+
 By default the stub reports the third config line as both the installed and the supported language set, and nothing depends on the console: every console running the same package gets the same masks, and a title that asks whether its console language is installed is told no and can run its own fallback.
 
 Some engines instead gate their fallback on the *supported* set, and treat a language that is neither installed nor supported as an error rather than a cue to fall back. For those titles only, an optional fourth config line adds the console's current system language to the supported set:
