@@ -155,6 +155,37 @@ msbuild libScePlayGo.sln /p:Configuration=ReleaseLog /p:Platform=Prospero
 msbuild libScePlayGo.sln /p:Configuration=ReleaseNoLog /p:Platform=Prospero
 ```
 
+### Building on Linux
+
+The same two variants build without the Windows toolchain, using
+[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) and upstream LLD:
+
+```sh
+./build.sh              # both variants into out/payload-sdk/{nolog,log}
+./build.sh nolog        # just one
+PS5_PAYLOAD_SDK=/path/to/sdk ./build.sh
+```
+
+The Windows solution stays the reference; this route reproduces the module it
+builds. Two things the Prospero toolchain does that upstream LLD cannot are
+done by `tools/`: hashing export names into NIDs (`playgo_prx_meta.py` reads
+`pemd/libScePlayGo.pemd`, which is the same description the Prospero linker
+reads) and emitting the SCE dynamic entries. The result was checked against a
+module built the Windows way, and matches it on module name and version,
+exported library and its id, imported modules and their ids, all 24 export
+NIDs, and segment layout.
+
+`make verify` runs those checks and is what `build.sh` invokes, so a build that
+prints `payload_prx_ok` has already been audited against the `.pemd`.
+
+`PRX_IMPORT_MODULES` in the `Makefile` lists the firmware modules this module
+imports from, **in ABI order** — that order assigns every module and library
+id. Appending is safe; inserting renumbers every library after it, which still
+links and still passes a NID diff while asking the loader for the wrong
+library. Adding a call into a firmware module that is not on the list is a
+build error, not a silent omission.
+
+
 ## Scope
 
 This project is a compatibility stub, not a full PlayGo implementation. It does not download, install, verify, or stream real package data. Its purpose is to satisfy PlayGo API usage with predictable responses so titles can continue running in test, research, or compatibility environments.

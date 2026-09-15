@@ -1,18 +1,20 @@
-# Per-developer MSBuild state, not project configuration
-*.vcxproj.user
-.vs/
 
 # Build output
+*.elf
 out/
+# Per-developer MSBuild state, not project configuration
+playgo_stub.dat
+playlgo.log
 Prospero_Debug/
 Prospero_Release/
 Prospero_ReleaseLog/
 Prospero_ReleaseNoLog/
-sce_module/
 *.prx
-*.sprx
-*.elf
-
+*.pyc
+__pycache__/
 # Runtime artifacts
-playlgo.log
-playgo_stub.dat
+sce_module/
+*.sprx
+*.user
+*.vcxproj.user
+.vs/
