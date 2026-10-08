@@ -18,3 +18,6 @@ sce_module/
 *.user
 *.vcxproj.user
 .vs/
+
+# Agent settings: per-checkout, and settings.local.json can hold local paths
+.claude/
